@@ -1,11 +1,14 @@
 {
-  "lock": false,
   "tasks": {
-    "dev": "deno run --watch main.js"
+    "dev": "deno run --watch --allow-net --allow-read --allow-env --allow-write main.js",
+    "start": "deno run --allow-net --allow-read --allow-env --allow-write main.js",
+    "lint": "deno lint",
+    "check": "deno check main.js",
+    "test": "deno test --allow-net --allow-read --allow-env --allow-write"
   },
   "imports": {
-    "@std/assert": "jsr:@std/assert@1",
-    "express": "npm:express",
-    "multer": "npm:multer"
+    "@std/assert": "jsr:@std/assert@^1.0.11",
+    "express": "npm:express@^4.21.2",
+    "multer": "npm:multer@^1.4.5-lts.1"
   }
 }

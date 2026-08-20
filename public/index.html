@@ -2,32 +2,73 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <link rel="stylesheet" href="/dynamic-styles.css" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png" />
-    <link rel="icon" type="image/png" sizes="32x32" href="favicon-32x32.png" />
-    <link rel="icon" type="image/png" sizes="16x16" href="favicon-16x16.png" />
-    <link rel="manifest" href="site.webmanifest" />
-    <title>Sound Buttons</title>
+    <meta name="description" content="A simple, customizable web soundboard" />
+    <link rel="stylesheet" href="/dynamic-styles.css" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png" />
+    <link rel="icon" type="image/png" sizes="16x16" href="/favicon-16x16.png" />
+    <link rel="manifest" href="/site.webmanifest" />
+    <title>Soundboard</title>
   </head>
   <body>
-    <h1>Soundboard</h1>
-    <!-- Form to upload new audio files -->
-    <div id="sounds-buttons"></div>
+    <header>
+      <h1>Soundboard</h1>
+    </header>
 
-    <br /><br /><br />
-    <h2>Upload New Sounds</h2>
-    <form id="uploadForm" enctype="multipart/form-data">
+    <div class="toolbar">
       <input
-        type="file"
-        id="fileInput"
-        name="audioFile"
-        accept="audio/*"
-        multiple
+        type="search"
+        id="searchInput"
+        class="search-input"
+        placeholder="🔍 Search sounds..."
+        aria-label="Search sounds"
       />
-      <button type="submit" id="uploadButton">Upload</button>
-    </form>
+      <button type="button" id="stopAllButton" class="btn-stop-all" aria-label="Stop all playing sounds">
+        ⏹ Stop All
+      </button>
+    </div>
+
+    <main>
+      <div id="sounds-buttons" role="region" aria-label="Soundboard Buttons"></div>
+
+      <section class="upload-card">
+        <h2>Upload New Sounds</h2>
+        <form id="uploadForm" class="upload-form" enctype="multipart/form-data">
+          <label for="fileInput" class="visually-hidden">Choose audio files</label>
+          <input
+            type="file"
+            id="fileInput"
+            name="audioFile"
+            class="file-input"
+            accept="audio/mp3,audio/wav,audio/ogg,.mp3,.wav,.ogg"
+            multiple
+          />
+          <button type="submit" id="uploadButton" class="upload-btn">Upload</button>
+          <div id="toast" class="toast-container" aria-live="polite"></div>
+        </form>
+      </section>
+    </main>
+
     <script>
+      let maxAudioDuration = 15;
+      let maxConcurrentAudio = 1;
+      let activeAudioPlayers = [];
+      let soundFilesList = [];
+
+      function showToast(message, type = "info", timeoutMs = 4000) {
+        const toast = document.getElementById("toast");
+        toast.textContent = message;
+        toast.className = "toast-container " + (type === "success" ? "toast-success" : type === "error" ? "toast-error" : "toast-info");
+        if (timeoutMs > 0) {
+          setTimeout(() => {
+            if (toast.textContent === message) {
+              toast.textContent = "";
+            }
+          }, timeoutMs);
+        }
+      }
+
       function titleCase(fileName) {
         return fileName.replace(
           /\w\S*/g,
@@ -36,137 +77,233 @@
       }
 
       function cleanFileName(fileName) {
-        // Remove the extension
         const fileWithoutExtension = fileName.replace(/\.[^/.]+$/, "");
-
-        // Replace dashes and underscores with spaces
-        const prettyFileName = fileWithoutExtension.replace(/[_-]/g, " ");
-
-        return prettyFileName;
+        return fileWithoutExtension.replace(/[_-]/g, " ");
       }
 
-      function fetchSoundFiles() {
-        let activeAudioPlayers = []; // Array to track active audio elements
-        // Fetch the list of sounds files from the backend
-        fetch("/sounds-files")
-          .then((response) => response.json())
-          .then((soundsFiles) => {
-            const container = document.getElementById("sounds-buttons");
-            // Clear previous buttons to avoid duplicates
-            container.innerHTML = "";
-            soundsFiles.forEach((file) => {
-              // Create a button for each sounds file
-              const button = document.createElement("button");
-              const cleanName = cleanFileName(file);
-              button.textContent = titleCase(cleanName);
-              button.onclick = () => {
-                // Check if the max concurrent limit is reached
-                if (activeAudioPlayers.length >= maxConcurrentAudio) {
-                  const earliestAudio = activeAudioPlayers.shift();
-                  earliestAudio.pause();
-                  earliestAudio.currentTime = 0;
-                }
-                const sound = new Audio(`/sounds/${file}`);
-                activeAudioPlayers.push(sound);
-                sound.play().catch((error) => {
-                  console.error("Audio play error:", error);
-                });
-
-                sound.addEventListener("ended", () => {
-                  activeAudioPlayers = activeAudioPlayers.filter(
-                    (a) => a !== sound,
-                  );
-                });
-              };
-
-              container.appendChild(button);
-            });
-          });
+      function stopAllAudio() {
+        while (activeAudioPlayers.length > 0) {
+          const item = activeAudioPlayers.pop();
+          item.audio.pause();
+          item.audio.currentTime = 0;
+          if (item.button) {
+            item.button.classList.remove("playing");
+            item.button.setAttribute("aria-pressed", "false");
+          }
+        }
       }
-      fetch("/config")
-        .then((response) => response.json())
-        .then((config) => {
-          maxAudioDuration = config.maxAudioDuration;
-          maxConcurrentAudio = config.maxConcurrentAudio;
-        })
-        .catch((error) =>
-          console.error("Error fetching configuration:", error),
+
+      function renderButtons(filterText = "") {
+        const container = document.getElementById("sounds-buttons");
+        container.innerHTML = "";
+
+        const query = filterText.trim().toLowerCase();
+        const filtered = soundFilesList.filter((file) =>
+          cleanFileName(file).toLowerCase().includes(query)
         );
 
-      // Initial fetch of sound files when page loads
-      fetchSoundFiles();
+        if (filtered.length === 0) {
+          const emptyMsg = document.createElement("p");
+          emptyMsg.style.textAlign = "center";
+          emptyMsg.style.gridColumn = "1 / -1";
+          emptyMsg.textContent = query ? "No sounds match your search." : "No sounds uploaded yet.";
+          container.appendChild(emptyMsg);
+          return;
+        }
 
-      // Handle file upload form submission
-      document
-        .getElementById("uploadForm")
-        .addEventListener("submit", async (event) => {
-          event.preventDefault(); // Prevent the form from submitting normally
+        filtered.forEach((file) => {
+          const button = document.createElement("button");
+          button.type = "button";
+          button.className = "sound-btn";
+          button.setAttribute("aria-pressed", "false");
+          const cleanName = cleanFileName(file);
+          button.textContent = titleCase(cleanName);
 
-          const uploadFiles = document.getElementById("fileInput");
-          const uploadButton = document.getElementById("uploadButton");
-          const files = uploadFiles.files;
-
-          if (files.length == 0) {
-            alert(`Please select at least one audio file to upload`);
-            return;
+          // Check if this sound is currently playing
+          const existing = activeAudioPlayers.find((p) => p.file === file);
+          if (existing) {
+            button.classList.add("playing");
+            button.setAttribute("aria-pressed", "true");
+            existing.button = button;
           }
 
-          uploadButton.disabled = true;
+          button.onclick = () => {
+            const currentlyPlaying = activeAudioPlayers.find((p) => p.file === file);
+            if (currentlyPlaying) {
+              // Clicking active sound stops it
+              currentlyPlaying.audio.pause();
+              currentlyPlaying.audio.currentTime = 0;
+              activeAudioPlayers = activeAudioPlayers.filter((p) => p !== currentlyPlaying);
+              button.classList.remove("playing");
+              button.setAttribute("aria-pressed", "false");
+              return;
+            }
 
-          for (const file of files) {
-            const audio = document.createElement("audio");
-            const fileURL = URL.createObjectURL(file);
+            // Enforce max concurrent audio
+            while (activeAudioPlayers.length >= maxConcurrentAudio) {
+              const earliest = activeAudioPlayers.shift();
+              earliest.audio.pause();
+              earliest.audio.currentTime = 0;
+              if (earliest.button) {
+                earliest.button.classList.remove("playing");
+                earliest.button.setAttribute("aria-pressed", "false");
+              }
+            }
 
-            audio.src = fileURL;
-            audio.addEventListener(
-              "loadedmetadata",
-              async function handleMetadata() {
-                const duration = audio.duration;
+            const audio = new Audio(`/sounds/${encodeURIComponent(file)}`);
+            const playerItem = { file, audio, button };
+            activeAudioPlayers.push(playerItem);
 
-                if (duration > maxAudioDuration) {
-                  alert(
-                    `Audio file is too long. Maximum allowed duration is ${maxAudioDuration} seconds`,
-                  );
-                } else {
-                  const formData = new FormData();
-                  formData.append("audioFile", file);
-                  try {
-                    const response = await fetch("/upload-audio", {
-                      method: "POST",
-                      body: formData,
-                    });
+            button.classList.add("playing");
+            button.setAttribute("aria-pressed", "true");
 
-                    const data = await response.json();
+            audio.play().catch((err) => {
+              console.error("Audio playback error:", err);
+              button.classList.remove("playing");
+              button.setAttribute("aria-pressed", "false");
+              activeAudioPlayers = activeAudioPlayers.filter((p) => p !== playerItem);
+            });
 
-                    if (response.ok) {
-                      console.log(
-                        `File ${file.name} uploaded successfully`,
-                        data,
-                      );
-                      fetchSoundFiles(); // Refresh the audio buttons after upload
-                    } else {
-                      console.error(
-                        `Upload error for ${file.name}:`,
-                        data.error || "Unknown error",
-                      );
-                      alert(
-                        `Upload failed for ${file.name}:`,
-                        data.error || "Server Error",
-                      );
-                    }
-                  } catch (error) {
-                    console.error("Network error:", error);
-                    alert(`Network error during upload for ${file.name}`);
-                  }
-                }
-                // Remove the event listener to avoid re-triggering it
-                audio.removeEventListener("loadedmetadata", handleMetadata);
-              },
-            );
-          }
-          document.getElementById("uploadForm").reset(); // Reset the form to clear the file input
-          uploadButton.disabled = false;
+            const cleanup = () => {
+              button.classList.remove("playing");
+              button.setAttribute("aria-pressed", "false");
+              activeAudioPlayers = activeAudioPlayers.filter((p) => p !== playerItem);
+            };
+
+            audio.addEventListener("ended", cleanup, { once: true });
+            audio.addEventListener("error", cleanup, { once: true });
+          };
+
+          container.appendChild(button);
         });
+      }
+
+      async function fetchSoundFiles() {
+        try {
+          const response = await fetch("/sounds-files");
+          if (response.ok) {
+            soundFilesList = await response.json();
+            const currentSearch = document.getElementById("searchInput").value;
+            renderButtons(currentSearch);
+          }
+        } catch (err) {
+          console.error("Failed to fetch sounds:", err);
+        }
+      }
+
+      // Initial configuration fetch
+      fetch("/config")
+        .then((res) => res.json())
+        .then((config) => {
+          if (config.maxAudioDuration) maxAudioDuration = config.maxAudioDuration;
+          if (config.maxConcurrentAudio) maxConcurrentAudio = config.maxConcurrentAudio;
+        })
+        .catch((err) => console.error("Error fetching config:", err));
+
+      // Event listeners
+      document.getElementById("searchInput").addEventListener("input", (e) => {
+        renderButtons(e.target.value);
+      });
+
+      document.getElementById("stopAllButton").addEventListener("click", stopAllAudio);
+
+      // Inspect duration of an audio file via temporary Audio element
+      function getAudioDuration(file) {
+        return new Promise((resolve, reject) => {
+          const audio = new Audio();
+          const objectUrl = URL.createObjectURL(file);
+          audio.src = objectUrl;
+
+          const onLoaded = () => {
+            URL.revokeObjectURL(objectUrl);
+            audio.removeEventListener("loadedmetadata", onLoaded);
+            audio.removeEventListener("error", onError);
+            resolve(audio.duration);
+          };
+
+          const onError = (e) => {
+            URL.revokeObjectURL(objectUrl);
+            audio.removeEventListener("loadedmetadata", onLoaded);
+            audio.removeEventListener("error", onError);
+            reject(new Error("Unable to read audio metadata"));
+          };
+
+          audio.addEventListener("loadedmetadata", onLoaded);
+          audio.addEventListener("error", onError);
+        });
+      }
+
+      // File upload handler
+      document.getElementById("uploadForm").addEventListener("submit", async (event) => {
+        event.preventDefault();
+
+        const fileInput = document.getElementById("fileInput");
+        const uploadBtn = document.getElementById("uploadButton");
+        const files = Array.from(fileInput.files);
+
+        if (files.length === 0) {
+          showToast("Please select at least one audio file.", "error");
+          return;
+        }
+
+        uploadBtn.disabled = true;
+        showToast(`Processing ${files.length} file(s)...`, "info", 0);
+
+        let successCount = 0;
+        let errors = [];
+
+        for (const file of files) {
+          try {
+            let duration = 0;
+            try {
+              duration = await getAudioDuration(file);
+            } catch (_err) {
+              // If metadata duration fails to read, proceed and let server validate
+              duration = 0;
+            }
+
+            if (duration > 0 && duration > maxAudioDuration) {
+              errors.push(`${file.name}: Exceeds max duration of ${maxAudioDuration}s`);
+              continue;
+            }
+
+            const formData = new FormData();
+            formData.append("audioFile", file);
+
+            const res = await fetch("/upload-audio", {
+              method: "POST",
+              body: formData,
+            });
+
+            const data = await res.json();
+            if (res.ok) {
+              successCount++;
+            } else {
+              errors.push(`${file.name}: ${data.error || "Upload failed"}`);
+            }
+          } catch (err) {
+            errors.push(`${file.name}: Network error`);
+          }
+        }
+
+        uploadBtn.disabled = false;
+        document.getElementById("uploadForm").reset();
+
+        if (successCount > 0) {
+          await fetchSoundFiles();
+        }
+
+        if (errors.length === 0) {
+          showToast(`Successfully uploaded ${successCount} file(s)!`, "success");
+        } else if (successCount > 0) {
+          showToast(`Uploaded ${successCount} file(s). Errors: ${errors.join(", ")}`, "error", 6000);
+        } else {
+          showToast(`Upload failed: ${errors.join(", ")}`, "error", 6000);
+        }
+      });
+
+      // Initial load
+      fetchSoundFiles();
     </script>
   </body>
 </html>
