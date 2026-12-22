@@ -13,6 +13,9 @@ ENV button_border_color=#00b4d8
 ENV MAX_AUDIO_DURATION=15
 ENV MAX_CONCURRENT_AUDIO=1
 
+# Upgrade base packages so the weekly rebuild picks up Debian security fixes.
+RUN apt-get update && apt-get upgrade -y && rm -rf /var/lib/apt/lists/*
+
 # Prepare workspace and permissions for deno user
 RUN mkdir -p /app/public/sounds && chown -R deno:deno /app
 
